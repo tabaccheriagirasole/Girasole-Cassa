@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Girasole Cassa</title>
 <meta name="theme-color" content="#305ca7">
-<meta name="build" content="2026-12-22.3">
+<meta name="build" content="9.2">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -1131,7 +1131,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 setTimeout(() => lib(LIB.qr).catch(() => {}), 8000); // prepara in anticipo lo scanner con la fotocamera
 // Aggiornamento automatico: l'app resta aperta per giorni, quindi al risveglio controlla se su GitHub c'è una versione nuova e si ricarica
 const BUILD = document.querySelector('meta[name=build]').content;
-$('#ver').textContent = 'v' + BUILD.slice(5);
+$('#ver').textContent = 'v' + BUILD;
 async function checkUpdate() {
   try {
     const m = (await (await fetch('index.html?' + Date.now(), { cache: 'no-store' })).text()).match(
@@ -1922,7 +1922,7 @@ function parseLogista(lines) {
   lines.forEach((l) => {
     const t = l.split(/\s+/);
     if (t.length < 3) return;
-    if (!/^(?=.*\d)[A-Za-z0-9]{3,12}$/.test(t[0]) || /^\d{1,3}$/.test(t[0])) return;
+    if (!/^[A-Z0-9]{3,12}$/.test(t[0]) || /^\d{1,3}$/.test(t[0])) return;
     let e = t.length,
       n = 0;
     while (e > 1 && n < 3 && num(t[e - 1])) {
@@ -1943,11 +1943,23 @@ function parseLogista(lines) {
   });
   return out;
 }
+// Totale dei pezzi dichiarato in fondo al PDF (dopo la scritta TOTALI), per controllare che nessuna riga sia stata scartata
+function declaredTotal(lines) {
+  const i = lines.findIndex((l) => /^totali$/i.test(l.trim()));
+  if (i < 0) return null;
+  for (const l of lines.slice(i + 1)) {
+    const m = l.trim().match(/^[\d.,]+\s+(\d+)$/);
+    if (m) return +m[1];
+  }
+  return null;
+}
 async function importPdf(f) {
   toast('Lettura del PDF…');
-  let rows;
+  let rows, declared;
   try {
-    rows = parseLogista(await pdfLines(f));
+    const lines = await pdfLines(f);
+    rows = parseLogista(lines);
+    declared = declaredTotal(lines);
   } catch (e) {
     return toast('Impossibile leggere il PDF');
   }
@@ -1956,17 +1968,26 @@ async function importPdf(f) {
     items.find((i) => i.lcode === r.lcode) ||
     items.find((i) => i.type !== 'gv' && !i.lcode && i.code === r.lcode);
   const known = rows.filter(find).length;
-  let mode = 'inv';
-  sheet(`<h2>Importa da PDF</h2><p class="mut">${rows.length} voci lette · ${known} già in inventario · ${rows.length - known} nuove</p>
-  <div class="seg" id="im"><button data-m="inv" class="on">Giacenze</button><button data-m="carico">Carico bolla</button></div><p class="mut" id="imh"></p>
+  let mode = 'carico';
+  const tot = rows.reduce((s, r) => s + r.q, 0);
+  sheet(`<h2>Importa da PDF</h2><p class="mut">${rows.length} voci lette · ${known} già in inventario · ${rows.length - known} nuove</p>${
+    declared == null
+      ? ''
+      : declared === tot
+        ? `<p class="mut">Controllo totale: la somma delle righe (${tot} pezzi) coincide con quella del PDF.</p>`
+        : `<p class="neg"><b>Attenzione:</b> il PDF dichiara ${declared} pezzi, ma le righe lette ne sommano ${tot}. Qualche riga potrebbe non essere stata riconosciuta.</p>`
+  }
+  <div class="seg" id="im"><button data-m="carico" class="on">Aggiungi (carico bolla)</button><button data-m="inv">Sostituisci (inventario)</button></div><p class="mut" id="imh"></p>
   <label>Categoria dei prodotti nuovi<select id="ik">${CATS.map((c, i) => `<option ${i === CATS.length - 1 ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
   <div class="card" id="ipv" style="margin-top:10px;max-height:34vh;overflow:auto"></div>
   <button class="btn" id="iok">Importa</button><button class="btn ghost" id="no">Annulla</button>`);
   const pv = () => {
+    $('#imh').className = mode === 'inv' ? 'neg' : 'mut';
     $('#imh').textContent =
       mode === 'inv'
-        ? 'Le giacenze dei prodotti presenti vengono sostituite con quelle del PDF.'
-        : 'Le quantità del PDF vengono sommate alle giacenze attuali.';
+        ? 'Attenzione: le giacenze dei prodotti presenti vengono SOSTITUITE con quelle del PDF.'
+        : `Le quantità del PDF vengono AGGIUNTE alle giacenze attuali: +${tot} pezzi in totale.`;
+    $('#iok').textContent = mode === 'inv' ? 'Sostituisci le giacenze' : `Aggiungi ${tot} pezzi`;
     $('#ipv').innerHTML = rows
       .map((r) => {
         const ex = find(r),

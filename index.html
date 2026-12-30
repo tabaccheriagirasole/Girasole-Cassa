@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Girasole Cassa</title>
 <meta name="theme-color" content="#305ca7">
-<meta name="build" content="9.2">
+<meta name="build" content="9.3">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -764,6 +764,57 @@ h4 {
     }
   }
 }
+/* Schermata Distributori: sfondo invertito rispetto al tema del sistema, intestazione e accento gialli */
+body.dist {
+  --ac: #facc15;
+}
+@media (prefers-color-scheme: light) {
+  body.dist {
+    --bg: #0d1520;
+    --card: #162131;
+    --tx: #e9f0f7;
+    --mut: #8fa2b6;
+    --ln: #233349;
+    color-scheme: dark;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  body.dist {
+    --bg: #f1f5f9;
+    --card: #ffffff;
+    --tx: #14202e;
+    --mut: #5b6b7c;
+    --ln: #dae3ec;
+    color-scheme: light;
+  }
+}
+body.dist header {
+  background: #facc15;
+  color: #06182a;
+}
+body.dist header .lnk {
+  color: #06182a;
+}
+body.dist .dot {
+  background: #166534;
+}
+body.dist .dot.wait {
+  background: #b45309;
+}
+body.dist #dbar {
+  background: #111827;
+}
+body.dist #dbar #dOk {
+  background: #facc15;
+  color: #06182a;
+}
+body.dist #dbar.ret {
+  background: #c2410c;
+}
+body.dist #dbar.ret #dOk {
+  background: #fff;
+  color: #c2410c;
+}
 </style>
 </head>
 <body>
@@ -783,7 +834,7 @@ h4 {
 </section>
 
 <div id="app" hidden>
-  <header><img src="icon.svg" alt=""><b>Girasole</b><small id="ver" style="opacity:.7"></small><button class="lnk" id="inst" hidden>Installa</button><span class="dot" id="dot" title="Sincronizzazione"></span><button class="lnk" id="out">Esci</button></header>
+  <header><img src="icon.svg" alt=""><b id="ttl">Girasole</b><small id="ver" style="opacity:.7"></small><button class="lnk" id="inst" hidden>Installa</button><span class="dot" id="dot" title="Sincronizzazione"></span><button class="lnk" id="out">Esci</button></header>
 
   <main id="v-cassa" class="view">
     <button class="btn big" id="bScan">Scansiona codice</button>
@@ -1165,6 +1216,7 @@ document.querySelectorAll('nav button').forEach(
   (b) =>
     (b.onclick = () => {
       view = b.dataset.v;
+      applyTheme();
       document.querySelectorAll('.view').forEach((e) => (e.hidden = e.id !== 'v-' + view));
       document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b));
       renderCart();
@@ -1174,9 +1226,34 @@ document.querySelectorAll('nav button').forEach(
     }),
 );
 
-// Scorrimento orizzontale (swipe) tra le schermate, nell'ordine del menu
-// Si ignora: partenza dai bordi dello schermo (gesti di sistema), campi di testo, schede aperte, fotocamera, movimenti verticali
+// Schermata Distributori: tema invertito (sfondo opposto a quello del sistema) e intestazione gialla, per non confonderla con la Cassa
+function applyTheme() {
+  const d = view === 'dist';
+  document.body.classList.toggle('dist', d);
+  $('#ttl').textContent = d ? 'Girasole · DISTRIBUTORI' : 'Girasole';
+  document.querySelector('meta[name=theme-color]').content = d ? '#facc15' : '#305ca7';
+}
+
+// Scorrimento tra le schermate, nell'ordine del menu: swipe sul tablet, frecce ← → sul PC
+// Si ignora: schede aperte, fotocamera; per lo swipe anche i bordi dello schermo (gesti di sistema), i campi di testo e i movimenti verticali
 const ORDER = ['cassa', 'dist', 'inv', 'mov'];
+function go(delta) {
+  if (!$('#sh').hidden || !$('#scan').hidden || $('#app').hidden) return;
+  const i = ORDER.indexOf(view) + delta;
+  if (i < 0 || i >= ORDER.length) return;
+  document.querySelector(`nav [data-v=${ORDER[i]}]`).click();
+  const v = $('#v-' + view);
+  v.classList.remove('sl', 'sr');
+  void v.offsetWidth;
+  v.classList.add(delta > 0 ? 'sl' : 'sr');
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return; // Alt+← è "indietro" del browser
+  if (e.target.closest?.('input,textarea,select,[contenteditable]')) return; // nei campi le frecce spostano il cursore
+  e.preventDefault();
+  go(e.key === 'ArrowRight' ? 1 : -1);
+});
 let swipe = null;
 document.addEventListener(
   'touchstart',
@@ -1203,14 +1280,7 @@ document.addEventListener(
       dt = Date.now() - swipe.t;
     swipe = null;
     if (Math.abs(dx) < 80 || Math.abs(dy) > Math.abs(dx) * 0.6 || dt > 700) return;
-    if (!$('#sh').hidden || !$('#scan').hidden || $('#app').hidden) return;
-    const i = ORDER.indexOf(view) + (dx < 0 ? 1 : -1);
-    if (i < 0 || i >= ORDER.length) return;
-    document.querySelector(`nav [data-v=${ORDER[i]}]`).click();
-    const v = $('#v-' + view);
-    v.classList.remove('sl', 'sr');
-    void v.offsetWidth;
-    v.classList.add(dx < 0 ? 'sl' : 'sr');
+    go(dx < 0 ? 1 : -1);
   },
   { passive: true },
 );

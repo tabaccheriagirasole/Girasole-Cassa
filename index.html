@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Girasole Cassa</title>
 <meta name="theme-color" content="#305ca7">
-<meta name="build" content="9.4">
+<meta name="build" content="9.5">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -815,6 +815,79 @@ body.dist #dbar.ret #dOk {
   background: #fff;
   color: #c2410c;
 }
+.srt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 2px 0 8px;
+}
+.srt button:not(.btn) {
+  padding: 7px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--ln);
+  background: var(--card);
+  cursor: pointer;
+  font-size: 13px;
+}
+.srt button.on {
+  background: var(--ac);
+  color: #06182a;
+  border-color: var(--ac);
+  font-weight: 700;
+}
+#jump {
+  position: sticky;
+  top: var(--hh, 56px);
+  z-index: 4;
+  background: var(--bg);
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px 14px;
+  margin: 0 -14px;
+  scrollbar-width: none;
+}
+#jump::-webkit-scrollbar {
+  display: none;
+}
+#jump[hidden] {
+  display: none;
+}
+#jump button {
+  flex: 0 0 auto;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 7px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--ln);
+  background: var(--card);
+  font-size: 13px;
+  cursor: pointer;
+}
+#jump button.sec {
+  border-left: 5px solid var(--c);
+  font-weight: 700;
+  margin: 0;
+  display: block;
+}
+.sec[data-g],
+h4[data-g] {
+  cursor: pointer;
+  scroll-margin-top: calc(var(--hh, 56px) + 60px);
+}
+h4[data-g] small {
+  font-weight: 400;
+}
+#toast.warn {
+  background: #b91c1c;
+  color: #fff;
+  font-size: 20px;
+  font-weight: 700;
+  padding: 14px 24px;
+}
 </style>
 </head>
 <body>
@@ -854,6 +927,8 @@ body.dist #dbar.ret #dOk {
   <main id="v-inv" class="view" hidden>
     <div class="tools"><input id="is" placeholder="Cerca nell’inventario…"><button class="btn sm" id="bNew">+ Nuovo</button></div>
     <div class="seg" id="chips"><button data-f="all" class="on">Tutti</button><button data-f="gv">Gratta&amp;Vinci</button><button data-f="tab">Tabacchi</button><button data-f="svp">Svapo</button><button data-f="iva">IVA</button></div>
+    <div class="srt" id="srt"><small>Ordina</small><button data-s="name">Nome</button><button data-s="code">Codice</button><button data-s="price">Prezzo</button><button data-s="qty">Giacenza</button><span class="grow"></span><button id="colAll" class="btn ghost sm" hidden>Comprimi tutto</button></div>
+    <div id="jump" hidden></div>
     <div class="sec"><small id="isum"></small><span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn ghost sm" id="bMove" hidden>Sposta…</button><button class="btn ghost sm" id="bImp">Importa</button><button class="btn ghost sm" id="bCsv">Scarica CSV</button><button class="btn ghost sm" id="bPdf">Scarica PDF</button><input type="file" id="fImp" accept=".csv,.pdf,text/csv,application/pdf,text/plain" hidden></span></div>
     <div id="ilist"></div>
   </main>
@@ -1076,13 +1151,37 @@ let uid,
   view = 'cassa',
   unsubs = [],
   toastT;
-const toast = (m, ms = 2600) => {
+const toast = (m, ms = 2600, warn = false) => {
   const t = $('#toast');
   t.textContent = m;
+  t.className = warn ? 'warn' : '';
   t.hidden = false;
   clearTimeout(toastT);
   toastT = setTimeout(() => (t.hidden = true), ms);
 };
+
+// Avviso di errore: messaggio rosso che scompare da solo, vibrazione e un breve suono grave (se il tablet lo consente)
+let beepCtx;
+function notFound(msg, resume) {
+  toast(msg, 3000, true);
+  try {
+    navigator.vibrate?.([90, 60, 90]);
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (C) {
+      beepCtx = beepCtx || new C();
+      const o = beepCtx.createOscillator(),
+        g = beepCtx.createGain();
+      o.type = 'square';
+      o.frequency.value = 300;
+      g.gain.value = 0.08;
+      o.connect(g);
+      g.connect(beepCtx.destination);
+      o.start();
+      o.stop(beepCtx.currentTime + 0.25);
+    }
+  } catch {}
+  resume?.(); // la lettura con la fotocamera riparte e il carrello resta com'è
+}
 
 const bad = firebaseConfig.apiKey.startsWith('INCOLLA');
 let auth, db;
@@ -1217,6 +1316,7 @@ document.querySelectorAll('nav button').forEach(
     (b.onclick = () => {
       view = b.dataset.v;
       applyTheme();
+      setHH();
       document.querySelectorAll('.view').forEach((e) => (e.hidden = e.id !== 'v-' + view));
       document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b));
       renderCart();
@@ -1261,7 +1361,7 @@ document.addEventListener(
     const t = e.touches[0];
     swipe =
       e.touches.length === 1 &&
-      !e.target.closest?.('input,textarea,select,.sheet,#scan,#toast') &&
+      !e.target.closest?.('input,textarea,select,.sheet,#scan,#toast,#jump') &&
       t.clientX > 28 &&
       t.clientX < window.innerWidth - 28
         ? { x: t.clientX, y: t.clientY, t: Date.now() }
@@ -1308,7 +1408,6 @@ function recover(p, raw) {
 }
 function handle(raw, resume, fast, gun) {
   const p = parse(raw),
-    four = /^\d{4}$/.test(p.code),
     it = lookupItem(p);
   if (it) return fast ? quickAdd(it) : saleSheet(it, p, resume);
   if (gun) {
@@ -1318,12 +1417,8 @@ function handle(raw, resume, fast, gun) {
   const num = /^[\d\s.\-]+$/.test(raw),
     nm = items.filter((i) => i.name.toLowerCase().includes(raw.toLowerCase()));
   if (!num && nm.length) return saleSheet(nm[0], {}, resume);
-  itemSheet(
-    null,
-    num ? { type: p.gv || four ? 'gv' : 'iva', code: p.code, p } : { type: 'iva', name: raw },
-    resume,
-    fast ? 'quick' : true,
-  );
+  // Non in inventario: in Cassa si avvisa soltanto; il prodotto nuovo si crea dall'Inventario
+  notFound(num || gun || resume ? 'Codice Prodotto Assente' : 'Prodotto non trovato', resume);
 }
 
 let sc, scCb, busy;
@@ -1420,7 +1515,12 @@ let kbuf = '',
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.('input,textarea,select,[contenteditable]'))
     return;
-  if ((view !== 'cassa' && view !== 'dist') || !$('#sh').hidden || !$('#scan').hidden || $('#app').hidden)
+  if (
+    (view !== 'cassa' && view !== 'dist' && view !== 'inv') ||
+    !$('#sh').hidden ||
+    !$('#scan').hidden ||
+    $('#app').hidden
+  )
     return;
   const now = Date.now();
   if (now - klast > 300) kbuf = '';
@@ -1430,7 +1530,7 @@ document.addEventListener('keydown', (e) => {
     kbuf = '';
     if (v.length >= 3) {
       e.preventDefault();
-      view === 'dist' ? distScan(v) : handle(v, null, true, true);
+      view === 'dist' ? distScan(v) : view === 'inv' ? invScan(v) : handle(v, null, true, true);
     }
   } else if (e.key.length === 1) kbuf += e.key;
 });
@@ -1715,8 +1815,34 @@ $('#chips').onclick = (e) => {
   renderInv();
 };
 $('#ilist').onclick = (e) => {
+  const g = e.target.closest('[data-g]');
+  if (g) {
+    const k = g.dataset.g;
+    collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k);
+    renderInv();
+    return;
+  }
   const b = e.target.closest('[data-id]');
   if (b) itemSheet(items.find((i) => i.id === b.dataset.id));
+};
+$('#srt').onclick = (e) => {
+  const b = e.target.closest('[data-s]');
+  if (b) {
+    if (b.dataset.s === sortKey) sortDir = -sortDir;
+    else {
+      sortKey = b.dataset.s;
+      sortDir = 1;
+    }
+    renderInv();
+  } else if (e.target.closest('#colAll')) {
+    if (scopeKeys.some((k) => !collapsed.has(k))) scopeKeys.forEach((k) => collapsed.add(k));
+    else collapsed.clear();
+    renderInv();
+  }
+};
+$('#jump').onclick = (e) => {
+  const b = e.target.closest('[data-j]');
+  if (b) document.getElementById(b.dataset.j)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
 };
 let shown = [];
 
@@ -1763,6 +1889,26 @@ function moveSheet() {
   };
 }
 $('#bMove').onclick = moveSheet;
+// Inventario: ordinamento, gruppi comprimibili e barra "Vai a" per spostarsi tra le categorie
+let sortKey = 'name',
+  sortDir = 1,
+  scopeKeys = [];
+const collapsed = new Set(),
+  SORT_LABEL = { name: 'Nome', code: 'Codice', price: 'Prezzo', qty: 'Giacenza' },
+  SORTERS = {
+    name: byName,
+    code: (a, b) => String(a.code).localeCompare(String(b.code), 'it', { numeric: true }),
+    price: (a, b) => a.price - b.price,
+    qty: (a, b) => a.qty - b.qty,
+  },
+  setHH = () => document.documentElement.style.setProperty('--hh', $('header').offsetHeight + 'px');
+// La lettura di un codice in Inventario apre la scheda del prodotto, oppure la creazione di un prodotto nuovo se non esiste
+function invScan(raw) {
+  const p = parse(raw),
+    it = lookupItem(p);
+  if (it) return itemSheet(it);
+  itemSheet(null, { type: p.gv || /^\d{4}$/.test(p.code) ? 'gv' : 'iva', code: p.code, p });
+}
 function renderInv() {
   const v = $('#is').value.trim().toLowerCase();
   const L = items.filter(
@@ -1775,23 +1921,58 @@ function renderInv() {
   shown = L.filter((i) => i.type !== 'gv');
   $('#bMove').hidden = !(v && shown.length);
   $('#isum').textContent = `${L.length} prodotti · ${pcs} pezzi · ${eur(val)}`;
+  const sorter = (a, b) => sortDir * SORTERS[sortKey](a, b) || byName(a, b);
   const row = (i) =>
     `<button class="row" data-id="${esc(i.id)}"><span class="grow"><b>${esc(i.name)}</b><small>${esc(i.code)}${i.lcode && i.lcode !== i.code ? ' · Logista ' + esc(i.lcode) : ''} · ${eur(i.price)}</small></span><span class="q ${i.qty <= 0 ? 'neg' : ''}">${i.qty}</span></button>`;
-  const box = (a) => `<div class="card">${a.sort(byName).map(row).join('')}</div>`;
+  const box = (a) => `<div class="card">${a.sort(sorter).map(row).join('')}</div>`;
+  const open = (key) => !!v || !collapsed.has(key); // durante la ricerca i gruppi restano aperti
+  const heads = [];
+  const head = (key, label, n, cls, color) => {
+    const id = 'g' + heads.length,
+      o = open(key);
+    heads.push({ id, label, cls, color });
+    return cls === 'sec'
+      ? `<div class="sec" id="${id}" data-g="${esc(key)}" style="--c:${color}"><span><b>${esc(label)}</b></span><small>${o ? '▾' : '▸'} ${n}</small></div>`
+      : `<h4 id="${id}" data-g="${esc(key)}">${o ? '▾' : '▸'} ${esc(label)} <small>${n}</small></h4>`;
+  };
   let h = '';
+  const secKeys = [],
+    catKeys = [];
   for (const k of Object.keys(T)) {
     const a = L.filter((i) => i.type === k);
     if (!a.length) continue;
-    h += `<div class="sec" style="--c:${T[k].c}"><span><b>${T[k].n}</b></span><small>${a.length}</small></div>`;
+    secKeys.push(k);
     const g = groupByCat(k, a);
+    if (g) g.forEach(({ name }) => catKeys.push(k + '|' + name));
+    h += head(k, T[k].n, a.length, 'sec', T[k].c);
+    if (!open(k)) continue;
     if (g)
       g.forEach(({ name, x }) => {
-        h += `<h4>${esc(name)}</h4>` + box(x);
+        const key = k + '|' + name;
+        h += head(key, name, x.length, 'cat');
+        if (open(key)) h += box(x);
       });
     else h += box(a);
   }
   $('#ilist').innerHTML =
-    h || '<p class="empty">Nessun prodotto.<br>Aggiungine uno con “+ Nuovo” o scansionandolo in cassa.</p>';
+    h ||
+    '<p class="empty">Nessun prodotto.<br>Aggiungine uno con “+ Nuovo” o leggendone il codice qui in Inventario.</p>';
+  $('#jump').hidden = heads.length < 2;
+  $('#jump').innerHTML = heads
+    .map(
+      (x) =>
+        `<button data-j="${x.id}" class="${x.cls}"${x.color ? ` style="--c:${x.color}"` : ''}>${esc(x.label)}</button>`,
+    )
+    .join('');
+  document.querySelectorAll('#srt [data-s]').forEach((b) => {
+    const on = b.dataset.s === sortKey;
+    b.classList.toggle('on', on);
+    b.textContent = SORT_LABEL[b.dataset.s] + (on ? (sortDir > 0 ? ' ▲' : ' ▼') : '');
+  });
+  scopeKeys = filter === 'all' ? secKeys : catKeys;
+  $('#colAll').hidden = !scopeKeys.length;
+  $('#colAll').textContent = scopeKeys.some((k) => !collapsed.has(k)) ? 'Comprimi tutto' : 'Espandi tutto';
+  setHH();
 }
 const day = () => {
   const t = new Date();
